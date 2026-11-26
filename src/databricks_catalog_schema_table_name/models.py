@@ -1,64 +1,93 @@
-from typing import Self, overload
+from typing import ClassVar, Self, overload
 
 from . import constants
-from .datatypes import CatalogSchemaNameBase, StructWithAttribute
-from .parsing import split_prefix, split_suffix
-from .validation import validate_affix, validate_name, validate_separator
+from .datatypes import AffixedName, StructWithAttribute
 
 
-class CatalogName(CatalogSchemaNameBase, frozen = True, kw_only = True):
+class CatalogName(AffixedName, frozen = True, kw_only = True):
 
     """
     A structured representation of a Databricks catalog name.
 
     Parameters
     ----------
+    prefix : str or None, optional
+        Optional prefix component prepended to the name. Defaults to ``None``.
     name : str
         The core catalog name.
     suffix : str or None, optional
         Optional suffix component appended to the name. Defaults to ``None``.
+    prefix_separator : str, optional
+        String separating the prefix from the name. Defaults to ``'_'``.
     suffix_separator : str, optional
         String separating the name from the suffix. Defaults to ``'_'``.
+
+    Notes
+    -----
+    :meth:`from_string` does not extract a prefix by default, because catalog names 
+    commonly contain underscores. Pass ``prefix_separator`` explicitly to read one.
 
     Examples
     --------
     >>> str(CatalogName(name = 'sdna_innovation', suffix = 'dev'))
     'sdna_innovation_dev'
+    >>> str(CatalogName(prefix = 'team', name = 'sales', suffix = 'dev'))
+    'team_sales_dev'
     """
 
+    parsing_prefix_separator: ClassVar[str | None] = None
+    parsing_suffix_separator: ClassVar[str | None] = (
+        constants.DEFAULT_CATALOG_SUFFIX_SEPARATOR
+    )
+
+    prefix_separator: str = constants.DEFAULT_CATALOG_PREFIX_SEPARATOR
     suffix_separator: str = constants.DEFAULT_CATALOG_SUFFIX_SEPARATOR
 
 
-class SchemaName(CatalogSchemaNameBase, frozen = True, kw_only = True):
+class SchemaName(AffixedName, frozen = True, kw_only = True):
 
     """
     A structured representation of a Databricks schema name.
 
     Parameters
     ----------
+    prefix : str or None, optional
+        Optional prefix component prepended to the name. Defaults to ``None``.
     name : str
         The core schema name.
     suffix : str or None, optional
         Optional suffix component appended to the name. Defaults to ``None``.
+    prefix_separator : str, optional
+        String separating the prefix from the name. Defaults to ``'_'``.
     suffix_separator : str, optional
         String separating the name from the suffix. Defaults to ``'_'``.
+
+    Notes
+    -----
+    :meth:`from_string` does not extract a prefix by default, because schema names 
+    commonly contain underscores. Pass ``prefix_separator`` explicitly to read one.
 
     Examples
     --------
     >>> str(SchemaName(name = 'dp_nuage_general', suffix = 'core'))
     'dp_nuage_general_core'
+    >>> str(SchemaName(prefix = 'area', name = 'reporting'))
+    'area_reporting'
     """
 
+    parsing_prefix_separator: ClassVar[str | None] = None
+    parsing_suffix_separator: ClassVar[str | None] = (
+        constants.DEFAULT_SCHEMA_SUFFIX_SEPARATOR
+    )
+
+    prefix_separator: str = constants.DEFAULT_SCHEMA_PREFIX_SEPARATOR
     suffix_separator: str = constants.DEFAULT_SCHEMA_SUFFIX_SEPARATOR
 
 
-class TableName(StructWithAttribute, frozen = True, kw_only = True):
+class TableName(AffixedName, frozen = True, kw_only = True):
 
     """
     A structured representation of a Databricks table name.
-
-    Encapsulates a table name together with optional prefix and suffix components and 
-    their respective separators. The full name can be reconstructed via ``str()``.
 
     Parameters
     ----------
@@ -73,238 +102,28 @@ class TableName(StructWithAttribute, frozen = True, kw_only = True):
     suffix_separator : str, optional
         String separating the name from the suffix. Defaults to ``''``.
 
+    Notes
+    -----
+    :meth:`from_string` extracts a prefix on ``'__'`` by default, but does not extract 
+    a suffix unless ``suffix_separator`` is given explicitly.
+
     Examples
     --------
     >>> str(TableName(prefix = 'bronze', name = 'customers'))
     'bronze__customers'
+    >>> TableName.from_string('bronze__customers')
+    TableName(prefix='bronze', name='customers', suffix=None, prefix_separator='__', suffix_separator='')
     """
 
-    prefix: str | None = None
-    name: str
-    suffix: str | None = None
+    parsing_prefix_separator: ClassVar[str | None] = (
+        constants.DEFAULT_TABLE_PREFIX_SEPARATOR
+    )
+    parsing_suffix_separator: ClassVar[str | None] = (
+        constants.DEFAULT_TABLE_SUFFIX_SEPARATOR
+    )
+
     prefix_separator: str = constants.DEFAULT_TABLE_PREFIX_SEPARATOR
     suffix_separator: str = constants.DEFAULT_TABLE_SUFFIX_SEPARATOR
-
-
-    def __post_init__(self) -> None:
-
-        """
-        Validate the components after initialisation.
-
-        Applies the same rules as ``CatalogName`` and ``SchemaName``, with the prefix 
-        validated identically to the suffix.
-
-        Raises
-        ------
-        TypeError
-            If any component has an invalid type.
-        ValueError
-            If the name, prefix, or suffix is empty, or if any component contains 
-            ``'.'``.
-        """
-
-        validate_name(self.name)
-        validate_affix(self.prefix, 'prefix')
-        validate_separator(self.prefix_separator, 'prefix_separator')
-        validate_affix(self.suffix, 'suffix')
-        validate_separator(self.suffix_separator, 'suffix_separator')
-
-
-    def __str__(self) -> str:
-
-        """
-        Render the full table name as a string.
-
-        Returns
-        -------
-        str
-            The concatenation of prefix, name, and suffix using their respective 
-            separators. Components that are ``None`` are omitted.
-        """
-
-        name = self.name
-        if (prefix := self.prefix) is not None:
-            name = f'{prefix}{self.prefix_separator}{name}'
-
-        if (suffix := self.suffix) is not None:
-            name = f'{name}{self.suffix_separator}{suffix}'
-
-        return name
-
-
-    def with_prefix(
-        self,
-        prefix: str | None,
-    ) -> Self:
-
-        """
-        Return a copy with the prefix replaced.
-
-        Parameters
-        ----------
-        prefix : str or None
-            The new prefix value. Set to ``None`` to remove the prefix.
-
-        Returns
-        -------
-        Self
-            A new ``TableName`` with the updated prefix.
-        """
-
-        return self.with_attribute(prefix = prefix)
-
-
-    def with_prefix_separator(
-        self,
-        prefix_separator: str,
-    ) -> Self:
-
-        """
-        Return a copy with the prefix separator replaced.
-
-        Parameters
-        ----------
-        prefix_separator : str
-            The new prefix separator value.
-
-        Returns
-        -------
-        Self
-            A new ``TableName`` with the updated prefix separator.
-        """
-
-        return self.with_attribute(prefix_separator = prefix_separator)
-
-
-    def with_name(
-        self,
-        name: str,
-    ) -> Self:
-
-        """
-        Return a copy with the core name replaced.
-
-        Parameters
-        ----------
-        name : str
-            The new table name value.
-
-        Returns
-        -------
-        Self
-            A new ``TableName`` with the updated name.
-        """
-
-        return self.with_attribute(name = name)
-
-
-    def with_suffix_separator(
-        self,
-        suffix_separator: str,
-    ) -> Self:
-
-        """
-        Return a copy with the suffix separator replaced.
-
-        Parameters
-        ----------
-        suffix_separator : str
-            The new suffix separator value.
-
-        Returns
-        -------
-        Self
-            A new ``TableName`` with the updated suffix separator.
-        """
-
-        return self.with_attribute(suffix_separator = suffix_separator)
-
-
-    def with_suffix(
-        self,
-        suffix: str | None,
-    ) -> Self:
-
-        """
-        Return a copy with the suffix replaced.
-
-        Parameters
-        ----------
-        suffix : str or None
-            The new suffix value. Set to ``None`` to remove the suffix.
-
-        Returns
-        -------
-        Self
-            A new ``TableName`` with the updated suffix.
-        """
-
-        return self.with_attribute(suffix = suffix)
-
-
-    @classmethod
-    def from_string(
-        cls,
-        string: str,
-        prefix_separator: str | None = constants.DEFAULT_TABLE_PREFIX_SEPARATOR,
-        suffix_separator: str | None = constants.DEFAULT_TABLE_SUFFIX_SEPARATOR,
-    ) -> Self:
-
-        """
-        Parse a ``TableName`` from a raw string.
-
-        Splits the input string into prefix, name, and suffix components according to the
-        given separators. If a separator is falsy (empty string or ``None``) or does not 
-        occur in the string, the corresponding component is treated as absent. This 
-        matches the behaviour of :meth:`CatalogName.from_string` and 
-        :meth:`SchemaName.from_string`.
-
-        Parameters
-        ----------
-        string : str
-            The raw table name string to parse.
-        prefix_separator : str or None, optional
-            Separator used to split the prefix from the remainder of the string. The 
-            split occurs on the first occurrence. Defaults to ``'__'``.
-        suffix_separator : str or None, optional
-            Separator used to split the suffix from the name. The split occurs on the 
-            last occurrence. Defaults to ``''``, meaning no suffix is extracted.
-
-        Returns
-        -------
-        Self
-            A new ``TableName`` with components populated from the string.
-
-        Raises
-        ------
-        ValueError
-            If a parsed component fails validation, e.g. an empty prefix from 
-            ``'__customers'`` or an empty name from ``'bronze__'``.
-
-        Examples
-        --------
-        >>> TableName.from_string('bronze__customers')
-        TableName(prefix='bronze', name='customers', suffix=None, prefix_separator='__', suffix_separator='')
-        >>> TableName.from_string('customers')
-        TableName(prefix=None, name='customers', suffix=None, prefix_separator='__', suffix_separator='')
-        """
-
-        prefix, remainder, parsed_prefix_separator = split_prefix(
-            string,
-            prefix_separator,
-        )
-        name, suffix, parsed_suffix_separator = split_suffix(
-            remainder,
-            suffix_separator,
-        )
-
-        return cls(
-            prefix = prefix,
-            prefix_separator = parsed_prefix_separator,
-            name = name,
-            suffix_separator = parsed_suffix_separator,
-            suffix = suffix,
-        )
 
 
 class CatalogSchemaTable(StructWithAttribute, frozen = True, kw_only = True):
@@ -392,6 +211,7 @@ class CatalogSchemaTable(StructWithAttribute, frozen = True, kw_only = True):
         self,
         catalog: str,
         *,
+        prefix_separator: str | None = ...,
         suffix_separator: str | None = ...,
     ) -> Self:
 
@@ -402,6 +222,7 @@ class CatalogSchemaTable(StructWithAttribute, frozen = True, kw_only = True):
         self,
         catalog: CatalogName | str,
         *,
+        prefix_separator: str | None = None,
         suffix_separator: str | None = constants.DEFAULT_CATALOG_SUFFIX_SEPARATOR,
     ) -> Self:
 
@@ -409,15 +230,18 @@ class CatalogSchemaTable(StructWithAttribute, frozen = True, kw_only = True):
         Return a copy with the catalog replaced.
 
         Accepts either a ready-made ``CatalogName`` or a raw string. When a string is 
-        given, it is parsed into a ``CatalogName`` using the supplied separator; the 
-        ``suffix_separator`` argument is ignored when a ``CatalogName`` is passed 
-        directly.
+        given, it is parsed into a ``CatalogName`` using the supplied separators; the 
+        separator arguments are ignored when a ``CatalogName`` is passed directly.
 
         Parameters
         ----------
         catalog : CatalogName or str
             The new catalog component. If a ``CatalogName``, it is used as-is. If a 
             string, it is parsed via :meth:`CatalogName.from_string`.
+        prefix_separator : str or None, optional
+            Separator used to split the prefix when ``catalog`` is a string. The split 
+            occurs on the first occurrence. If falsy, no prefix is extracted. Ignored 
+            when ``catalog`` is a ``CatalogName``. Defaults to ``None``.
         suffix_separator : str or None, optional
             Separator used to split the suffix when ``catalog`` is a string. The split 
             occurs on the last occurrence. If falsy, no suffix is extracted. Ignored when 
@@ -440,10 +264,57 @@ class CatalogSchemaTable(StructWithAttribute, frozen = True, kw_only = True):
         else:
             catalog_obj = CatalogName.from_string(
                 catalog,
+                prefix_separator = prefix_separator,
                 suffix_separator = suffix_separator,
             )
 
         return self.with_attribute(catalog = catalog_obj)
+
+
+    def with_catalog_prefix(
+        self,
+        prefix: str | None,
+    ) -> Self:
+
+        """
+        Return a copy with the catalog's prefix replaced.
+
+        Parameters
+        ----------
+        prefix : str or None
+            The new prefix value for the nested ``CatalogName``. Set to ``None`` to 
+            remove the prefix.
+
+        Returns
+        -------
+        Self
+            A new ``CatalogSchemaTable`` with the updated catalog prefix.
+        """
+
+        return self.with_attribute(catalog = self.catalog.with_prefix(prefix))
+
+
+    def with_catalog_suffix(
+        self,
+        suffix: str | None,
+    ) -> Self:
+
+        """
+        Return a copy with the catalog's suffix replaced.
+
+        Parameters
+        ----------
+        suffix : str or None
+            The new suffix value for the nested ``CatalogName``. Set to ``None`` to 
+            remove the suffix.
+
+        Returns
+        -------
+        Self
+            A new ``CatalogSchemaTable`` with the updated catalog suffix.
+        """
+
+        return self.with_attribute(catalog = self.catalog.with_prefix(suffix))
 
 
     @overload
@@ -460,6 +331,7 @@ class CatalogSchemaTable(StructWithAttribute, frozen = True, kw_only = True):
         self,
         schema: str,
         *,
+        prefix_separator: str | None = ...,
         suffix_separator: str | None = ...,
     ) -> Self:
 
@@ -470,6 +342,7 @@ class CatalogSchemaTable(StructWithAttribute, frozen = True, kw_only = True):
         self,
         schema: SchemaName | str,
         *,
+        prefix_separator: str | None = None,
         suffix_separator: str | None = constants.DEFAULT_SCHEMA_SUFFIX_SEPARATOR,
     ) -> Self:
 
@@ -477,15 +350,18 @@ class CatalogSchemaTable(StructWithAttribute, frozen = True, kw_only = True):
         Return a copy with the schema replaced.
 
         Accepts either a ready-made ``SchemaName`` or a raw string. When a string is 
-        given, it is parsed into a ``SchemaName`` using the supplied separator; the 
-        ``suffix_separator`` argument is ignored when a ``SchemaName`` is passed 
-        directly.
+        given, it is parsed into a ``SchemaName`` using the supplied separators; the 
+        separator arguments are ignored when a ``SchemaName`` is passed directly.
 
         Parameters
         ----------
         schema : SchemaName or str
             The new schema component. If a ``SchemaName``, it is used as-is. If a string, 
             it is parsed via :meth:`SchemaName.from_string`.
+        prefix_separator : str or None, optional
+            Separator used to split the prefix when ``schema`` is a string. The split 
+            occurs on the first occurrence. If falsy, no prefix is extracted. Ignored 
+            when ``schema`` is a ``SchemaName``. Defaults to ``None``.
         suffix_separator : str or None, optional
             Separator used to split the suffix when ``schema`` is a string. The split
             occurs on the last occurrence. If falsy, no suffix is extracted. Ignored when 
@@ -508,10 +384,57 @@ class CatalogSchemaTable(StructWithAttribute, frozen = True, kw_only = True):
         else:
             schema_obj = SchemaName.from_string(
                 schema,
+                prefix_separator = prefix_separator,
                 suffix_separator = suffix_separator,
             )
 
         return self.with_attribute(schema = schema_obj)
+
+
+    def with_schema_prefix(
+        self,
+        prefix: str | None,
+    ) -> Self:
+
+        """
+        Return a copy with the schema's prefix replaced.
+
+        Parameters
+        ----------
+        prefix : str or None
+            The new prefix value for the nested ``SchemaName``. Set to ``None`` to 
+            remove the prefix.
+
+        Returns
+        -------
+        Self
+            A new ``CatalogSchemaTable`` with the updated schema prefix.
+        """
+
+        return self.with_attribute(schema = self.schema.with_prefix(prefix))
+
+
+    def with_schema_suffix(
+        self,
+        suffix: str | None,
+    ) -> Self:
+
+        """
+        Return a copy with the schema's suffix replaced.
+
+        Parameters
+        ----------
+        suffix : str or None
+            The new suffix value for the nested ``SchemaName``. Set to ``None`` to 
+            remove the suffix.
+
+        Returns
+        -------
+        Self
+            A new ``CatalogSchemaTable`` with the updated schema suffix.
+        """
+
+        return self.with_attribute(catalog = self.schema.with_prefix(suffix))
 
 
     @overload
@@ -548,8 +471,7 @@ class CatalogSchemaTable(StructWithAttribute, frozen = True, kw_only = True):
 
         Accepts either a ready-made ``TableName`` or a raw string. When a string is 
         given, it is parsed into a ``TableName`` using the supplied separators; the 
-        ``prefix_separator`` and ``suffix_separator`` arguments are ignored when a 
-        ``TableName`` is passed directly.
+        separator arguments are ignored when a ``TableName`` is passed directly.
 
         Parameters
         ----------
@@ -753,7 +675,9 @@ class CatalogSchemaTable(StructWithAttribute, frozen = True, kw_only = True):
         cls,
         string: str,
         *,
+        catalog_prefix_separator: str | None = None,
         catalog_suffix_separator: str | None = constants.DEFAULT_CATALOG_SUFFIX_SEPARATOR,
+        schema_prefix_separator: str | None = None,
         schema_suffix_separator: str | None = constants.DEFAULT_SCHEMA_SUFFIX_SEPARATOR,
         table_prefix_separator: str | None = constants.DEFAULT_TABLE_PREFIX_SEPARATOR,
         table_suffix_separator: str | None = constants.DEFAULT_TABLE_SUFFIX_SEPARATOR,
@@ -771,9 +695,15 @@ class CatalogSchemaTable(StructWithAttribute, frozen = True, kw_only = True):
         ----------
         string : str
             The fully qualified reference, of the form ``'catalog.schema.table'``.
+        catalog_prefix_separator : str or None, optional
+            Separator passed to :meth:`CatalogName.from_string` for extracting the 
+            catalog prefix. Defaults to ``None``, meaning no prefix is extracted.
         catalog_suffix_separator : str or None, optional
             Separator passed to :meth:`CatalogName.from_string` for extracting the 
             catalog suffix. Defaults to ``'_'``.
+        schema_prefix_separator : str or None, optional
+            Separator passed to :meth:`SchemaName.from_string` for extracting the schema 
+            prefix. Defaults to ``None``, meaning no prefix is extracted.
         schema_suffix_separator : str or None, optional
             Separator passed to :meth:`SchemaName.from_string` for extracting the schema 
             suffix. Defaults to ``'_'``.
@@ -799,8 +729,12 @@ class CatalogSchemaTable(StructWithAttribute, frozen = True, kw_only = True):
         --------
         >>> str(CatalogSchemaTable.from_string('main.sales.bronze__customers'))
         'main.sales.bronze__customers'
-        >>> str(CatalogSchemaTable.from_string('main.sales.customers'))
-        'main.sales.customers'
+        >>> ref = CatalogSchemaTable.from_string(
+        ...     'team_sales_dev.reporting.customers',
+        ...     catalog_prefix_separator = '_',
+        ... )
+        >>> ref.catalog.prefix
+        'team'
         """
 
         try:
@@ -809,12 +743,14 @@ class CatalogSchemaTable(StructWithAttribute, frozen = True, kw_only = True):
             raise ValueError('string must contain exactly two full stops.') from exc
 
         catalog_name = CatalogName.from_string(
-            string = catalog,
+            catalog,
+            prefix_separator = catalog_prefix_separator,
             suffix_separator = catalog_suffix_separator,
         )
 
         schema_name = SchemaName.from_string(
-            string = schema,
+            schema,
+            prefix_separator = schema_prefix_separator,
             suffix_separator = schema_suffix_separator,
         )
 

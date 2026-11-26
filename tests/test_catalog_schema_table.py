@@ -25,6 +25,14 @@ class TestConstruction:
         )
         assert str(ref) == "sdna_innovation_dev.dp_nuage_general_core.dim__input"
 
+    def test_str_with_prefixes(self):
+        ref = CatalogSchemaTable(
+            catalog=CatalogName(prefix="team", name="sales", suffix="dev"),
+            schema=SchemaName(prefix="area", name="reporting"),
+            table=TableName(prefix="gold", name="orders"),
+        )
+        assert str(ref) == "team_sales_dev.area_reporting.gold__orders"
+
     @pytest.mark.parametrize(
         ("kwargs", "message"),
         [
@@ -69,6 +77,18 @@ class TestWithCatalog:
         assert updated.catalog == CatalogName(name="main", suffix="prod")
         assert str(updated) == "main_prod.sales.bronze__customers"
 
+    def test_with_string_does_not_parse_prefix_by_default(self, ref):
+        updated = ref.with_catalog("team_main_prod")
+
+        assert updated.catalog.prefix is None
+        assert updated.catalog.name == "team_main"
+
+    def test_with_string_and_prefix_separator(self, ref):
+        updated = ref.with_catalog("team_main_prod", prefix_separator="_")
+
+        assert updated.catalog == CatalogName(prefix="team", name="main", suffix="prod")
+        assert str(updated) == "team_main_prod.sales.bronze__customers"
+
     def test_with_string_and_no_suffix_separator(self, ref):
         updated = ref.with_catalog("main_prod", suffix_separator=None)
 
@@ -88,6 +108,31 @@ class TestWithCatalog:
             ref.with_catalog("")
 
 
+class TestWithCatalogPrefix:
+    def test_adds_prefix(self, ref):
+        updated = ref.with_catalog_prefix("team")
+
+        assert updated.catalog.prefix == "team"
+        assert str(updated) == "team_main.sales.bronze__customers"
+        assert str(ref) == "main.sales.bronze__customers"
+
+    def test_keeps_suffix(self, ref):
+        updated = ref.with_catalog(ref.catalog.with_suffix("dev")).with_catalog_prefix(
+            "team"
+        )
+        assert str(updated) == "team_main_dev.sales.bronze__customers"
+
+    def test_none_removes_prefix(self, ref):
+        updated = ref.with_catalog_prefix("team").with_catalog_prefix(None)
+
+        assert updated.catalog.prefix is None
+        assert updated == ref
+
+    def test_validates(self, ref):
+        with pytest.raises(ValueError, match=re.escape("prefix must not contain ..")):
+            ref.with_catalog_prefix("a.b")
+
+
 class TestWithSchema:
     def test_with_string(self, ref):
         updated = ref.with_schema("analytics")
@@ -101,6 +146,18 @@ class TestWithSchema:
 
         assert updated.schema == SchemaName(name="dp_nuage_general", suffix="core")
 
+    def test_with_string_does_not_parse_prefix_by_default(self, ref):
+        updated = ref.with_schema("area_reporting_core")
+
+        assert updated.schema.prefix is None
+        assert updated.schema.name == "area_reporting"
+
+    def test_with_string_and_prefix_separator(self, ref):
+        updated = ref.with_schema("area_reporting_core", prefix_separator="_")
+
+        assert updated.schema == SchemaName(prefix="area", name="reporting", suffix="core")
+        assert str(updated) == "main.area_reporting_core.bronze__customers"
+
     def test_with_string_and_no_suffix_separator(self, ref):
         updated = ref.with_schema("dp_nuage_general_core", suffix_separator=None)
 
@@ -110,6 +167,27 @@ class TestWithSchema:
     def test_with_schema_name_object(self, ref):
         updated = ref.with_schema(SchemaName(name="analytics", suffix="core"))
         assert str(updated) == "main.analytics_core.bronze__customers"
+
+
+class TestWithSchemaPrefix:
+    def test_adds_prefix(self, ref):
+        updated = ref.with_schema_prefix("area")
+
+        assert updated.schema.prefix == "area"
+        assert str(updated) == "main.area_sales.bronze__customers"
+        assert str(ref) == "main.sales.bronze__customers"
+
+    def test_none_removes_prefix(self, ref):
+        updated = ref.with_schema_prefix("area").with_schema_prefix(None)
+
+        assert updated.schema.prefix is None
+        assert updated == ref
+
+    def test_validates(self, ref):
+        with pytest.raises(
+            ValueError, match=re.escape("prefix must be a non-empty string or None.")
+        ):
+            ref.with_schema_prefix("")
 
 
 class TestWithTable:
@@ -195,10 +273,14 @@ class TestWithAttribute:
             ref.with_attribute(database="x")
 
     def test_chaining(self, ref):
-        updated = ref.with_catalog("prod").with_schema("analytics").with_table_prefix(
-            "gold"
+        updated = (
+            ref.with_catalog("prod")
+            .with_catalog_prefix("team")
+            .with_schema("analytics")
+            .with_schema_prefix("area")
+            .with_table_prefix("gold")
         )
-        assert str(updated) == "prod.analytics.gold__customers"
+        assert str(updated) == "team_prod.area_analytics.gold__customers"
 
 
 class TestFromString:
@@ -217,6 +299,26 @@ class TestFromString:
         assert parsed.schema == SchemaName(name="dp_nuage_general", suffix="core")
         assert parsed.table == TableName(prefix="dim", name="input")
 
+    def test_does_not_parse_catalog_or_schema_prefixes_by_default(self):
+        parsed = CatalogSchemaTable.from_string("team_sales_dev.area_reporting.orders")
+
+        assert parsed.catalog.prefix is None
+        assert parsed.catalog.name == "team_sales"
+        assert parsed.schema.prefix is None
+        assert parsed.schema.name == "area"
+        assert parsed.schema.suffix == "reporting"
+
+    def test_parses_catalog_and_schema_prefixes(self):
+        parsed = CatalogSchemaTable.from_string(
+            "team_sales_dev.area_reporting_core.gold__orders",
+            catalog_prefix_separator="_",
+            schema_prefix_separator="_",
+        )
+
+        assert parsed.catalog == CatalogName(prefix="team", name="sales", suffix="dev")
+        assert parsed.schema == SchemaName(prefix="area", name="reporting", suffix="core")
+        assert parsed.table == TableName(prefix="gold", name="orders")
+
     def test_with_table_suffix(self):
         parsed = CatalogSchemaTable.from_string(
             "main.sales.silver__orders_hist",
@@ -231,14 +333,18 @@ class TestFromString:
     def test_all_separators_disabled(self):
         parsed = CatalogSchemaTable.from_string(
             "my_catalog.my_schema.my__table",
+            catalog_prefix_separator=None,
             catalog_suffix_separator=None,
+            schema_prefix_separator=None,
             schema_suffix_separator=None,
             table_prefix_separator=None,
             table_suffix_separator=None,
         )
 
+        assert parsed.catalog.prefix is None
         assert parsed.catalog.name == "my_catalog"
         assert parsed.catalog.suffix is None
+        assert parsed.schema.prefix is None
         assert parsed.schema.name == "my_schema"
         assert parsed.schema.suffix is None
         assert parsed.table.prefix is None
@@ -268,6 +374,15 @@ class TestFromString:
         ):
             CatalogSchemaTable.from_string("main.sales.__customers")
 
+    def test_propagates_catalog_prefix_parsing_error(self):
+        with pytest.raises(
+            ValueError, match=re.escape("prefix must be a non-empty string or None.")
+        ):
+            CatalogSchemaTable.from_string(
+                "_main.sales.customers",
+                catalog_prefix_separator="_",
+            )
+
     @pytest.mark.parametrize(
         "string",
         [
@@ -279,6 +394,21 @@ class TestFromString:
     )
     def test_round_trip(self, string):
         assert str(CatalogSchemaTable.from_string(string)) == string
+
+    @pytest.mark.parametrize(
+        "string",
+        [
+            "team_main.area_sales.customers",
+            "team_main_dev.area_sales_core.bronze__customers",
+        ],
+    )
+    def test_round_trip_with_prefixes(self, string):
+        parsed = CatalogSchemaTable.from_string(
+            string,
+            catalog_prefix_separator="_",
+            schema_prefix_separator="_",
+        )
+        assert str(parsed) == string
 
 
 class TestBehaviour:

@@ -8,7 +8,7 @@ allow-direct-references = true
 [project]
 name = "databricks_catalog_schema_table_name"
 description = "Simple object-oriented management of Databricks catalog-schema-table names."
-version = "0.1.0"
+version = "0.2.0"
 authors = [
   {name = "Milan Kundra", email = "kundra.milan@fr.sika.com"},
 ]

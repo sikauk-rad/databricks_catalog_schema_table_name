@@ -1,7 +1,7 @@
 def split_prefix(
     string: str,
     prefix_separator: str | None,
-) -> tuple[str | None, str, str]:
+) -> tuple[str | None, str]:
 
     """
     Split a prefix from the start of a string.
@@ -19,26 +19,25 @@ def split_prefix(
 
     Returns
     -------
-    tuple[str or None, str, str]
-        The prefix (or ``None``), the remainder, and the separator to store. A falsy 
-        separator is normalised to ``''``.
+    tuple[str or None, str]
+        The prefix (or ``None``) and the remainder.
     """
 
     if not prefix_separator:
-        return None, string, ''
+        return None, string
 
     prefix, separator, remainder = string.partition(prefix_separator)
 
     if not separator:
-        return None, string, prefix_separator
+        return None, string
     else:
-        return prefix, remainder, prefix_separator
+        return prefix, remainder
 
 
 def split_suffix(
     string: str,
     suffix_separator: str | None,
-) -> tuple[str, str | None, str]:
+) -> tuple[str, str | None]:
 
     """
     Split a suffix from the end of a string.
@@ -56,17 +55,16 @@ def split_suffix(
 
     Returns
     -------
-    tuple[str, str or None, str]
-        The name, the suffix (or ``None``), and the separator to store. A falsy separator 
-        is normalised to ``''``.
+    tuple[str, str or None]
+        The name and the suffix (or ``None``).
     """
 
     if not suffix_separator:
-        return string, None, ''
+        return string, None
 
     name, separator, suffix = string.rpartition(suffix_separator)
 
     if not separator:
-        return string, None, suffix_separator
+        return string, None
     else:
-        return name, suffix, suffix_separator
+        return name, suffix

@@ -22,15 +22,18 @@ In Databricks, every table has a three-part address, separated by dots:
 
 Each part can have smaller pieces of its own:
 
-| Part        | Pieces it can have                | Example               |
-|-------------|-----------------------------------|-----------------------|
-| **Catalog** | name, optional suffix             | `sales_dev`           |
-| **Schema**  | name, optional suffix             | `reporting_core`      |
-| **Table**   | optional prefix, name, optional suffix | `bronze__customers` |
+| Part        | Pieces it can have                       | Example               |
+|-------------|------------------------------------------|-----------------------|
+| **Catalog** | optional prefix, name, optional suffix   | `team_sales_dev`      |
+| **Schema**  | optional prefix, name, optional suffix   | `area_reporting_core` |
+| **Table**   | optional prefix, name, optional suffix   | `bronze__customers`   |
 
-- A **prefix** goes in front of the name (for example `bronze`, `silver`, `gold`).
+- A **prefix** goes in front of the name (for example `team`, `bronze`, `silver`, `gold`).
 - A **suffix** goes after the name (for example `dev`, `prod`, `hist`).
 - A **separator** is the text placed between pieces (for example `_` or `__`).
+
+All three parts work the same way: `CatalogName`, `SchemaName` and `TableName` share
+one base class, and only their default separators differ.
 
 ---
 
@@ -62,6 +65,19 @@ ref = CatalogSchemaTable(
 
 print(ref)
 # sales_dev.reporting.bronze__customers
+```
+
+Catalogs and schemas can have prefixes too:
+
+```python
+ref = CatalogSchemaTable(
+    catalog=CatalogName(prefix="team", name="sales", suffix="dev"),
+    schema=SchemaName(prefix="area", name="reporting"),
+    table=TableName(prefix="bronze", name="customers"),
+)
+
+print(ref)
+# team_sales_dev.area_reporting.bronze__customers
 ```
 
 Use it directly in Spark:
@@ -102,6 +118,14 @@ ref = CatalogSchemaTable.from_string("sales_dev.reporting.bronze__customers")
 prod = ref.with_catalog(ref.catalog.with_suffix("prod"))
 print(prod)   # sales_prod.reporting.bronze__customers
 
+# Add a team prefix to the catalog
+team = ref.with_catalog_prefix("team")
+print(team)   # team_sales_dev.reporting.bronze__customers
+
+# Add an area prefix to the schema
+area = ref.with_schema_prefix("area")
+print(area)   # sales_dev.area_reporting.bronze__customers
+
 # Move from bronze to silver
 silver = ref.with_table_prefix("silver")
 print(silver) # sales_dev.reporting.silver__customers
@@ -123,23 +147,29 @@ print(new)    # main.analytics.bronze__orders
 
 ### All the "change" methods
 
-| On a full reference (`CatalogSchemaTable`) | What it changes        |
-|--------------------------------------------|------------------------|
-| `with_catalog(...)`                        | the catalog            |
-| `with_schema(...)`                         | the schema             |
-| `with_table(...)`                          | the whole table        |
-| `with_table_prefix(...)`                   | the table prefix       |
-| `with_table_name(...)`                     | the table name         |
-| `with_table_suffix(...)`                   | the table suffix       |
+| On a full reference (`CatalogSchemaTable`) | What it changes              |
+|--------------------------------------------|------------------------------|
+| `with_catalog(...)`                        | the whole catalog            |
+| `with_catalog_prefix(...)`                 | the catalog prefix           |
+| `with_schema(...)`                         | the whole schema             |
+| `with_schema_prefix(...)`                  | the schema prefix            |
+| `with_table(...)`                          | the whole table              |
+| `with_table_prefix(...)`                   | the table prefix             |
+| `with_table_name(...)`                     | the table name               |
+| `with_table_suffix(...)`                   | the table suffix             |
 | `with_table_prefix_separator(...)`         | text between prefix and name |
 | `with_table_suffix_separator(...)`         | text between name and suffix |
 
 `with_catalog`, `with_schema` and `with_table` accept either text or a ready-made
 `CatalogName` / `SchemaName` / `TableName`.
 
-`CatalogName`, `SchemaName` and `TableName` have their own `with_name`,
-`with_suffix` and `with_suffix_separator` methods. `TableName` also has
-`with_prefix` and `with_prefix_separator`.
+`CatalogName`, `SchemaName` and `TableName` all have the same methods of their own:
+`with_prefix`, `with_name`, `with_suffix`, `with_prefix_separator` and
+`with_suffix_separator`. For example, to change only a catalog's suffix:
+
+```python
+ref.with_catalog(ref.catalog.with_suffix("prod"))
+```
 
 To remove a prefix or suffix, pass `None`:
 
@@ -151,18 +181,23 @@ ref.with_table_prefix(None)   # sales_dev.reporting.customers
 
 ## Default separators
 
-| Piece                         | Default separator | Example              |
-|-------------------------------|-------------------|----------------------|
-| Catalog name → suffix         | `_`               | `sales_dev`          |
-| Schema name → suffix          | `_`               | `reporting_core`     |
-| Table prefix → name           | `__` (two underscores) | `bronze__customers` |
-| Table name → suffix           | *(nothing)*       | `customershist`      |
+| Piece                         | Default separator      | Example              |
+|-------------------------------|------------------------|----------------------|
+| Catalog prefix → name         | `_`                    | `team_sales`         |
+| Catalog name → suffix         | `_`                    | `sales_dev`          |
+| Schema prefix → name          | `_`                    | `area_reporting`     |
+| Schema name → suffix          | `_`                    | `reporting_core`     |
+| Table prefix → name           | `__` (two underscores) | `bronze__customers`  |
+| Table name → suffix           | *(nothing)*            | `customershist`      |
 
 You can change any of them, for example:
 
 ```python
 table = TableName(prefix="silver", name="orders", suffix="hist", suffix_separator="_")
 print(table)  # silver__orders_hist
+
+catalog = CatalogName(prefix="team", name="sales", prefix_separator="__")
+print(catalog)  # team__sales
 ```
 
 ---
@@ -190,7 +225,29 @@ ref = CatalogSchemaTable.from_string(
 print(ref.catalog.name)    # my_catalog
 ```
 
-**2. Table suffixes are not read by default.**
+**2. Catalog and schema prefixes are not read by default.**
+Catalog and schema names often contain underscores, so reading a prefix is switched off
+unless you ask for it. When you do, the **first** `_` ends the prefix and the **last**
+`_` starts the suffix:
+
+```python
+ref = CatalogSchemaTable.from_string(
+    "team_sales_dev.area_reporting.customers",
+    catalog_prefix_separator="_",
+    schema_prefix_separator="_",
+    schema_suffix_separator=None,
+)
+print(ref.catalog.prefix)  # team
+print(ref.catalog.name)    # sales
+print(ref.catalog.suffix)  # dev
+print(ref.schema.prefix)   # area
+print(ref.schema.name)     # reporting
+```
+
+The same options exist on `with_catalog` and `with_schema` (`prefix_separator=...`),
+and on `CatalogName.from_string` and `SchemaName.from_string`.
+
+**3. Table suffixes are not read by default.**
 To read `orders_hist` as name `orders` + suffix `hist`, say so:
 
 ```python
@@ -201,7 +258,7 @@ ref = CatalogSchemaTable.from_string(
 print(ref.table.suffix)  # hist
 ```
 
-**3. Adding a table suffix with no separator.**
+**4. Adding a table suffix with no separator.**
 The default table suffix separator is empty, so `with_table_suffix("hist")` gives
 `customershist`. To get `customers_hist`, set the separator too:
 
@@ -209,12 +266,30 @@ The default table suffix separator is empty, so `with_table_suffix("hist")` give
 ref.with_table_attribute(suffix="hist", suffix_separator="_")
 ```
 
-**4. Missing separators are fine.**
+**5. Missing separators are fine.**
 If the text has no prefix or suffix, that piece is simply left empty (`None`).
 No error is raised.
 
 ```python
 TableName.from_string("customers").prefix   # None
+```
+
+**6. Switching a separator off only affects reading.**
+Passing `None` (or `""`) as a separator stops that piece from being read, but the
+object keeps its usual default separator. This means objects you read from text still
+compare equal to the same objects built by hand:
+
+```python
+CatalogName.from_string("main", suffix_separator=None) == CatalogName(name="main")
+# True
+```
+
+**7. Separators must be given by name.**
+`from_string` only accepts separators as keyword arguments:
+
+```python
+CatalogName.from_string("main_dev", suffix_separator="_")   # fine
+CatalogName.from_string("main_dev", "_")                    # TypeError
 ```
 
 ---

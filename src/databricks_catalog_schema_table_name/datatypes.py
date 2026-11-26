@@ -1,9 +1,9 @@
 import builtins
-from typing import Any, Self
+from typing import Any, ClassVar, Self
 
-from msgspec import Struct
+from msgspec import UNSET, Struct, UnsetType
 
-from .parsing import split_suffix
+from .parsing import split_prefix, split_suffix
 from .validation import validate_affix, validate_name, validate_separator
 
 
@@ -70,28 +70,51 @@ class StructWithAttribute(Struct, frozen = True):
         return builtins.str(self)
 
 
-class CatalogSchemaNameBase(StructWithAttribute, frozen = True, kw_only = True):
+class AffixedName(StructWithAttribute, frozen = True, kw_only = True):
 
     """
-    Base class for catalog and schema names.
+    Base class for catalog, schema, and table names.
 
-    Encapsulates a name together with an optional suffix and its separator. The full name 
-    can be reconstructed via ``str()``. Subclasses must provide a default for 
-    ``suffix_separator``.
+    Encapsulates a core name together with an optional prefix, an optional suffix, and 
+    the separators joining them. The full name can be reconstructed via ``str()``.
+
+    Subclasses must provide defaults for ``prefix_separator`` and ``suffix_separator``, 
+    and must set the class variables ``parsing_prefix_separator`` and 
+    ``parsing_suffix_separator``, which control how :meth:`from_string` splits a raw 
+    string when no separator is given explicitly.
 
     Parameters
     ----------
+    prefix : str or None, optional
+        Optional prefix component prepended to the name. Must be non-empty and must not 
+        contain ``'.'`` if given. Defaults to ``None``.
     name : str
         The core name. Must be non-empty and must not contain ``'.'``.
     suffix : str or None, optional
         Optional suffix component appended to the name. Must be non-empty and must not 
         contain ``'.'`` if given. Defaults to ``None``.
+    prefix_separator : str
+        String separating the prefix from the name. Must not contain ``'.'``.
     suffix_separator : str
         String separating the name from the suffix. Must not contain ``'.'``.
+
+    Attributes
+    ----------
+    parsing_prefix_separator : str or None
+        Class-level separator used by :meth:`from_string` to extract the prefix when no 
+        ``prefix_separator`` is given. ``None`` means no prefix is extracted.
+    parsing_suffix_separator : str or None
+        Class-level separator used by :meth:`from_string` to extract the suffix when no 
+        ``suffix_separator`` is given. ``None`` or ``''`` means no suffix is extracted.
     """
 
+    parsing_prefix_separator: ClassVar[str | None]
+    parsing_suffix_separator: ClassVar[str | None]
+
+    prefix: str | None = None
     name: str
     suffix: str | None = None
+    prefix_separator: str
     suffix_separator: str
 
 
@@ -107,10 +130,13 @@ class CatalogSchemaNameBase(StructWithAttribute, frozen = True, kw_only = True):
         TypeError
             If any component has an invalid type.
         ValueError
-            If the name or suffix is empty, or if any component contains ``'.'``.
+            If the name, prefix, or suffix is empty, or if any component contains 
+            ``'.'``.
         """
 
         validate_name(self.name)
+        validate_affix(self.prefix, 'prefix')
+        validate_separator(self.prefix_separator, 'prefix_separator')
         validate_affix(self.suffix, 'suffix')
         validate_separator(self.suffix_separator, 'suffix_separator')
 
@@ -118,20 +144,69 @@ class CatalogSchemaNameBase(StructWithAttribute, frozen = True, kw_only = True):
     def __str__(self) -> str:
 
         """
-        Render the full object as a string.
+        Render the full name as a string.
 
         Returns
         -------
         str
-            The name, suffix separator, and suffix joined, e.g. 
-            ``'namesuffixseparatorsuffix'``. If suffix is ``None``, only the name is 
-            returned.
+            The concatenation of prefix, name, and suffix using their respective 
+            separators. Components that are ``None`` are omitted, along with their 
+            separators.
         """
 
-        if (suffix := self.suffix) is None:
-            return self.name
-        else:
-            return f'{self.name}{self.suffix_separator}{suffix}'
+        rendered_name = self.name
+
+        if (prefix := self.prefix) is not None:
+            rendered_name = f'{prefix}{self.prefix_separator}{rendered_name}'
+
+        if (suffix := self.suffix) is not None:
+            rendered_name = f'{rendered_name}{self.suffix_separator}{suffix}'
+
+        return rendered_name
+
+
+    def with_prefix(
+        self,
+        prefix: str | None,
+    ) -> Self:
+
+        """
+        Return a copy with the prefix replaced.
+
+        Parameters
+        ----------
+        prefix : str or None
+            The new prefix value. Set to ``None`` to remove the prefix.
+
+        Returns
+        -------
+        Self
+            A new instance with the updated prefix.
+        """
+
+        return self.with_attribute(prefix = prefix)
+
+
+    def with_prefix_separator(
+        self,
+        prefix_separator: str,
+    ) -> Self:
+
+        """
+        Return a copy with the prefix separator replaced.
+
+        Parameters
+        ----------
+        prefix_separator : str
+            The new prefix separator value.
+
+        Returns
+        -------
+        Self
+            A new instance with the updated prefix separator.
+        """
+
+        return self.with_attribute(prefix_separator = prefix_separator)
 
 
     def with_name(
@@ -140,7 +215,7 @@ class CatalogSchemaNameBase(StructWithAttribute, frozen = True, kw_only = True):
     ) -> Self:
 
         """
-        Return a copy with the name replaced.
+        Return a copy with the core name replaced.
 
         Parameters
         ----------
@@ -204,22 +279,34 @@ class CatalogSchemaNameBase(StructWithAttribute, frozen = True, kw_only = True):
     def from_string(
         cls,
         string: str,
-        suffix_separator: str | None = '_',
+        *,
+        prefix_separator: str | None | UnsetType = UNSET,
+        suffix_separator: str | None | UnsetType = UNSET,
     ) -> Self:
 
         """
         Parse an instance from a raw string.
 
-        The split occurs on the last occurrence of the separator. If the separator is 
-        falsy (empty string or ``None``) or does not occur in the string, the suffix is 
-        treated as absent and the whole string becomes the name.
+        The prefix is split from the start of the string on the first occurrence of 
+        ``prefix_separator``. The suffix is then split from the end of the remainder on 
+        the last occurrence of ``suffix_separator``. If a separator is falsy (empty 
+        string or ``None``) or does not occur in the string, the corresponding affix is 
+        treated as absent.
+
+        A falsy separator only disables parsing of its affix: the resulting instance 
+        keeps the class's default separator for that affix, so it compares equal to an 
+        instance built directly with the constructor.
 
         Parameters
         ----------
         string : str
             The raw string to parse.
+        prefix_separator : str or None, optional
+            Separator used to split the prefix from the remainder of the string. If not 
+            given, the class variable ``parsing_prefix_separator`` is used.
         suffix_separator : str or None, optional
-            Separator used to split the suffix from the name. Defaults to ``'_'``.
+            Separator used to split the suffix from the name. If not given, the class 
+            variable ``parsing_suffix_separator`` is used.
 
         Returns
         -------
@@ -229,14 +316,37 @@ class CatalogSchemaNameBase(StructWithAttribute, frozen = True, kw_only = True):
         Raises
         ------
         ValueError
-            If a parsed component fails validation, e.g. an empty name from ``'_dev'`` or 
-            an empty suffix from ``'main_'``.
+            If a parsed component fails validation, e.g. an empty name or an empty 
+            affix.
         """
 
-        name, suffix, separator = split_suffix(string, suffix_separator)
+        if isinstance(prefix_separator, UnsetType):
+            prefix_separator = cls.parsing_prefix_separator
+
+        if isinstance(suffix_separator, UnsetType):
+            suffix_separator = cls.parsing_suffix_separator
+
+        prefix, remainder = split_prefix(
+            string = string,
+            prefix_separator = prefix_separator,
+        )
+        name, suffix = split_suffix(
+            string = remainder,
+            suffix_separator = suffix_separator,
+        )
+
+        # Falsy separators are left out so that the struct's own defaults apply.
+        explicit_separators: dict[str, str] = {}
+
+        if prefix_separator:
+            explicit_separators['prefix_separator'] = prefix_separator
+
+        if suffix_separator:
+            explicit_separators['suffix_separator'] = suffix_separator
 
         return cls(
+            prefix = prefix,
             name = name,
             suffix = suffix,
-            suffix_separator = separator,
+            **explicit_separators,
         )

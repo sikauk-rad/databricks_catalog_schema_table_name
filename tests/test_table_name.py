@@ -3,6 +3,7 @@ import re
 import pytest
 
 from databricks_catalog_schema_table_name import TableName
+from databricks_catalog_schema_table_name.datatypes import AffixedName
 
 
 class TestDefaults:
@@ -17,6 +18,9 @@ class TestDefaults:
     def test_requires_keyword_arguments(self):
         with pytest.raises(TypeError):
             TableName("customers")
+
+    def test_inherits_from_affixed_name(self):
+        assert issubclass(TableName, AffixedName)
 
 
 class TestStr:
@@ -99,6 +103,10 @@ class TestWithMethods:
         )
         assert str(updated) == "silver__orders"
 
+    def test_with_methods_keep_the_same_class(self):
+        updated = TableName(name="customers").with_prefix("bronze")
+        assert type(updated) is TableName
+
     def test_with_attribute_invalid_raises_type_error(self):
         with pytest.raises(TypeError, match="attributes not recognised: wrong_field"):
             TableName(name="customers").with_attribute(wrong_field="x")
@@ -174,7 +182,7 @@ class TestFromString:
 
         assert table.prefix is None
         assert table.name == "bronze__customers"
-        assert table.prefix_separator == ""
+        assert table.prefix_separator == "__"
 
     @pytest.mark.parametrize("separator", [None, ""])
     def test_falsy_suffix_separator_disables_suffix(self, separator):
@@ -183,6 +191,10 @@ class TestFromString:
         assert table.suffix is None
         assert table.name == "customers_hist"
         assert table.suffix_separator == ""
+
+    def test_separators_are_keyword_only(self):
+        with pytest.raises(TypeError):
+            TableName.from_string("bronze__customers", "__")
 
     def test_empty_prefix_raises(self):
         with pytest.raises(
@@ -212,7 +224,11 @@ class TestFromString:
         ],
     )
     def test_round_trip(self, string, prefix_separator, suffix_separator):
-        table = TableName.from_string(string, prefix_separator, suffix_separator)
+        table = TableName.from_string(
+            string,
+            prefix_separator=prefix_separator,
+            suffix_separator=suffix_separator,
+        )
         assert str(table) == string
 
 
@@ -255,3 +271,11 @@ class TestBehaviour:
 
         assert a == b
         assert len({a, b}) == 1
+
+    def test_disabled_separators_compare_equal_to_defaults(self):
+        parsed = TableName.from_string(
+            "customers",
+            prefix_separator=None,
+            suffix_separator=None,
+        )
+        assert parsed == TableName(name="customers")
